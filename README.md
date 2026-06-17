@@ -4,7 +4,7 @@
 
 API key authentication for Django REST Framework with module-scoped permissions (similar to how platforms like GitHub, Stripe, or OpenAI expose scoped API keys).
 
-**Current version:** 0.3.1 — relaxed custom-action validation (opt-in strict mode).
+**Current version:** 0.3.2 — silent fast startup for undeclared custom actions (defaults).
 
 ## Documentation map
 
@@ -67,6 +67,7 @@ MACHINE_AUTH = {
     "LOGGING_MODE": "redacted",
     "CACHE_TIMEOUT": 3600,
     "STRICT_ACTION_VALIDATION": False,  # True = require all @actions in api_key_perm.py
+    "WARN_ON_UNDECLARED_ACTIONS": False,  # True = log startup warnings when strict is False
 }
 
 REST_FRAMEWORK = {
@@ -156,7 +157,7 @@ Authorization: machine_auth mac_xxxxx
 3. Declare custom `@action` names in `api_key_perm.py` under `actions` (required when `STRICT_ACTION_VALIDATION` is `True`; optional otherwise).
 4. If mixing with another base viewset (e.g. JWT), put `MachineAuthViewSet` **first** in inheritance, or set `authentication_classes` / `permission_classes` explicitly on the combined class.
 
-**Custom actions not in `api_key_perm.py`:** With default `STRICT_ACTION_VALIDATION: False`, undeclared `@action`s only require a valid API key (no scoped permission). Set `STRICT_ACTION_VALIDATION: True` for strict catalog + permission checks on every custom action.
+**Custom actions not in `api_key_perm.py`:** With defaults (`STRICT_ACTION_VALIDATION: False`, `WARN_ON_UNDECLARED_ACTIONS: False`), undeclared `@action`s require only a valid API key, with **no startup scan or warnings**. Set `STRICT_ACTION_VALIDATION: True` for full enforcement, or `WARN_ON_UNDECLARED_ACTIONS: True` to log missing actions without failing startup.
 
 **Permission mapping:**
 
@@ -291,7 +292,8 @@ python manage.py machine_auth_permissions   # print permission docs
 - **Throttle error:** set `machine_api_key` in `DEFAULT_THROTTLE_RATES`.
 - **Logging empty:** middleware enabled + valid machine auth on request.
 - **Log API 403 on `?api_key=`:** key belongs to another user.
-- **Startup error for undeclared `@action`:** set `STRICT_ACTION_VALIDATION: False` (default) or add the action to `api_key_perm.py`.
+- **Startup error for undeclared `@action`:** set `STRICT_ACTION_VALIDATION: False` (default), or add the action to `api_key_perm.py`.
+- **Startup warnings for undeclared `@action`:** set `WARN_ON_UNDECLARED_ACTIONS: False` (default).
 
 ---
 

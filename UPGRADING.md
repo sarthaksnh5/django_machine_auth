@@ -27,6 +27,7 @@ Review these settings after each upgrade:
 - `MACHINE_AUTH.LOGGING_MODE`
 - `MACHINE_AUTH.CACHE_TIMEOUT`
 - `MACHINE_AUTH.STRICT_ACTION_VALIDATION` (default `False` since 0.3.1)
+- `MACHINE_AUTH.WARN_ON_UNDECLARED_ACTIONS` (default `False` since 0.3.2)
 
 If new settings are introduced, defaults are chosen to preserve prior behavior unless release notes specify otherwise.
 
@@ -59,6 +60,39 @@ If new settings are introduced, defaults are chosen to preserve prior behavior u
 - `MachineAuthViewSet`, authentication header format, and permission strings are unchanged.
 - Existing API keys and `MachineAPIKey.permissions` JSON continue to work without migration of key data.
 - Django admin key management remains available.
+
+### Backward compatibility
+
+- No migration required. Behavior change is configuration-driven.
+
+## Upgrading to 0.3.2
+
+### What changed
+
+- New `WARN_ON_UNDECLARED_ACTIONS` (default **`False`**).
+- When both `STRICT_ACTION_VALIDATION` and `WARN_ON_UNDECLARED_ACTIONS` are `False`, custom `@action` startup validation is **skipped** (faster startup; no migrate noise).
+- Validation runs once per process; warnings deduplicated when warn mode is on.
+
+### Recommended steps
+
+```bash
+pip install -U django-machine-auth>=0.3.2
+```
+
+Defaults are sufficient for silent fast startup. Optional explicit config:
+
+```python
+MACHINE_AUTH = {
+    "STRICT_ACTION_VALIDATION": False,
+    "WARN_ON_UNDECLARED_ACTIONS": False,
+}
+```
+
+To audit undeclared actions without failing startup:
+
+```python
+MACHINE_AUTH = {"WARN_ON_UNDECLARED_ACTIONS": True}
+```
 
 ## Upgrading to 0.3.1
 

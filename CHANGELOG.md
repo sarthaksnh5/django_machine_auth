@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog and this project follows Semantic Versioning.
 
+## [0.3.2] - 2026-05-27
+
+### Added
+- `MACHINE_AUTH["WARN_ON_UNDECLARED_ACTIONS"]` (default `False`): control startup warnings for undeclared custom `@action`s.
+- `should_validate_custom_actions_at_startup()` helper: skip custom-action startup scan when both `STRICT_ACTION_VALIDATION` and `WARN_ON_UNDECLARED_ACTIONS` are `False` (fast path).
+- Startup validation runs once per process (`_VALIDATION_RAN`); warnings deduplicated when warn mode is on.
+
+### Changed
+- Default relaxed mode is now fully silent and skips custom-action startup checks (faster `runserver` / `migrate`).
+
 ## [0.3.1] - 2026-05-27
 
 ### Added

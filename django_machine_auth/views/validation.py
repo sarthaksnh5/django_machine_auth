@@ -5,9 +5,16 @@ from django.urls import get_resolver
 
 from django_machine_auth.exceptions import MachineAuthConfigurationError
 from django_machine_auth.registry.module_registry import get_module
-from django_machine_auth.utils.settings import strict_action_validation
+from django_machine_auth.utils.settings import (
+    should_validate_custom_actions_at_startup,
+    strict_action_validation,
+    warn_on_undeclared_actions,
+)
 
 logger = logging.getLogger(__name__)
+
+_VALIDATION_RAN = False
+_WARNED_MESSAGES: set[str] = set()
 
 
 def _walk_patterns(urlpatterns):
@@ -19,6 +26,11 @@ def _walk_patterns(urlpatterns):
 
 
 def validate_machine_viewsets():
+    global _VALIDATION_RAN
+
+    if _VALIDATION_RAN:
+        return
+
     try:
         from django_machine_auth.views.base_viewset import MachineAuthViewSet
         patterns = get_resolver().url_patterns
@@ -40,7 +52,17 @@ def validate_machine_viewsets():
             raise MachineAuthConfigurationError(
                 f"Module '{module_name}' used by {view_cls.__name__} is not registered"
             )
-        _validate_custom_actions(view_cls, module_name)
+        if should_validate_custom_actions_at_startup():
+            _validate_custom_actions(view_cls, module_name)
+
+    _VALIDATION_RAN = True
+
+
+def _log_validation_warning(message):
+    if message in _WARNED_MESSAGES:
+        return
+    _WARNED_MESSAGES.add(message)
+    logger.warning("django_machine_auth: %s", message)
 
 
 def _validate_custom_actions(view_cls, module_name):
@@ -55,7 +77,8 @@ def _validate_custom_actions(view_cls, module_name):
             )
             if strict_action_validation():
                 raise MachineAuthConfigurationError(message)
-            logger.warning("django_machine_auth: %s", message)
+            if warn_on_undeclared_actions():
+                _log_validation_warning(message)
             continue
 
         defined_methods = set(declared_actions.get(action_name, []))
@@ -68,4 +91,5 @@ def _validate_custom_actions(view_cls, module_name):
             )
             if strict_action_validation():
                 raise MachineAuthConfigurationError(message)
-            logger.warning("django_machine_auth: %s", message)
+            if warn_on_undeclared_actions():
+                _log_validation_warning(message)

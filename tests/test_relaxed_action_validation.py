@@ -69,7 +69,9 @@ def test_validate_custom_actions_raises_when_strict():
         _validate_custom_actions(view_cls, "users")
 
 
-@override_settings(MACHINE_AUTH={"STRICT_ACTION_VALIDATION": False})
+@override_settings(
+    MACHINE_AUTH={"STRICT_ACTION_VALIDATION": False, "WARN_ON_UNDECLARED_ACTIONS": True},
+)
 def test_validate_custom_actions_warns_when_relaxed(caplog):
     import logging
 
@@ -151,3 +153,63 @@ def test_declared_custom_action_still_requires_permission_when_relaxed():
 
     request.machine_api_key.permissions = ["users.profile.get"]
     assert permission.has_permission(request, View()) is True
+
+
+@override_settings(
+    MACHINE_AUTH={"STRICT_ACTION_VALIDATION": False, "WARN_ON_UNDECLARED_ACTIONS": False},
+)
+def test_validate_custom_actions_silent_when_both_flags_false(caplog):
+    import logging
+
+    MODULE_REGISTRY.clear()
+    register_module("users", "Users", actions={"profile": ["get"]})
+    view_cls = _build_viewset([_build_action("reset_password", ["post"])])
+
+    with caplog.at_level(logging.WARNING):
+        _validate_custom_actions(view_cls, "users")
+
+    assert "reset_password" not in caplog.text
+
+
+@override_settings(
+    ROOT_URLCONF="tests.urls_machine_relaxed",
+    MACHINE_AUTH={"STRICT_ACTION_VALIDATION": False, "WARN_ON_UNDECLARED_ACTIONS": False},
+)
+def test_validate_machine_viewsets_skips_custom_check_when_silent():
+    from unittest.mock import patch
+
+    from django_machine_auth.views import validation
+
+    _seed_registry()
+    validation._VALIDATION_RAN = False
+    validation._WARNED_MESSAGES = set()
+
+    with patch.object(validation, "_validate_custom_actions") as mock_validate:
+        validation.validate_machine_viewsets()
+        mock_validate.assert_not_called()
+
+    validation._VALIDATION_RAN = False
+
+
+@override_settings(
+    ROOT_URLCONF="tests.urls_machine_relaxed",
+    MACHINE_AUTH={"STRICT_ACTION_VALIDATION": False, "WARN_ON_UNDECLARED_ACTIONS": True},
+)
+def test_validate_machine_viewsets_runs_once_and_dedupes_warnings(caplog):
+    import logging
+
+    from django_machine_auth.views import validation
+
+    _seed_registry()
+    validation._VALIDATION_RAN = False
+    validation._WARNED_MESSAGES = set()
+
+    with caplog.at_level(logging.WARNING):
+        validation.validate_machine_viewsets()
+        validation.validate_machine_viewsets()
+
+    export_warnings = [r for r in caplog.records if "export" in r.message]
+    assert len(export_warnings) == 1
+
+    validation._VALIDATION_RAN = False
+    validation._WARNED_MESSAGES = set()

@@ -70,6 +70,7 @@ MACHINE_AUTH = {
     "LOGGING_MODE": "redacted",           # raw | redacted | metadata_only
     "CACHE_TIMEOUT": 3600,
     "STRICT_ACTION_VALIDATION": False,    # True = all @actions must be in api_key_perm.py
+    "WARN_ON_UNDECLARED_ACTIONS": False,  # True = startup warnings when strict is False
 }
 ```
 
@@ -245,7 +246,34 @@ To assign `complaint.export.get` on keys and enforce it, list `export` in `api_k
 actions = {"export": ["get"]}
 ```
 
-If `export` is **not** in `actions` and `STRICT_ACTION_VALIDATION` is `False` (default), the endpoint still works with a **valid API key only** (no `complaint.export.get` on the key). Startup logs a warning instead of crashing.
+If `export` is **not** in `actions` and both `STRICT_ACTION_VALIDATION` and `WARN_ON_UNDECLARED_ACTIONS` are `False` (defaults), the endpoint works with a **valid API key only** and startup **does not scan or warn** about the missing action.
+
+### Startup validation settings
+
+| `STRICT_ACTION_VALIDATION` | `WARN_ON_UNDECLARED_ACTIONS` | Custom `@action` startup | Runtime (undeclared `@action`) |
+|--------------------------|------------------------------|--------------------------|--------------------------------|
+| `True` | (ignored) | Full check → **error** | Permission required |
+| `False` | `True` | Full check → **warning** (once) | Valid API key only |
+| `False` | `False` (default) | **Skipped (fast path)** | Valid API key only |
+
+Always still checked: `module` on viewset and module registered in `api_key_perm.py`. CRUD permissions always enforced at runtime.
+
+For strict production:
+
+```python
+MACHINE_AUTH = {"STRICT_ACTION_VALIDATION": True}
+```
+
+To audit missing actions without failing startup:
+
+```python
+MACHINE_AUTH = {
+    "STRICT_ACTION_VALIDATION": False,
+    "WARN_ON_UNDECLARED_ACTIONS": True,
+}
+```
+
+Fix strict-mode errors by updating `api_key_perm.py` and running `machine_auth_sync`.
 
 ### Permission mapping (action → permission string)
 
@@ -313,25 +341,6 @@ def list(self, request):
     perms = key.permissions   # e.g. ["complaint.view", "complaint.export.get"]
     ...
 ```
-
-### Startup validation and `STRICT_ACTION_VALIDATION`
-
-| Setting | Startup (custom `@action`) | Runtime (custom `@action`) | CRUD (`list`, `create`, …) |
-|---------|--------------------------|----------------------------|----------------------------|
-| `False` (default) | **Warning** if missing from `actions` | Valid API key only | Permission required |
-| `True` | **Error** if missing from `actions` | Permission required | Permission required |
-
-Always required at startup:
-
-- `module` on each `MachineAuthViewSet` is registered in `api_key_perm.py`
-
-For strict deployments (recommended for production integrations):
-
-```python
-MACHINE_AUTH = {"STRICT_ACTION_VALIDATION": True}
-```
-
-Fix strict-mode errors by updating `api_key_perm.py` and running `machine_auth_sync`.
 
 ---
 
