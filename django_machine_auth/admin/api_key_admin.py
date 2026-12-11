@@ -4,7 +4,7 @@ from django.contrib import admin, messages
 from django_machine_auth.models import APIKeyRequestLog, MachineAPIKey, MachinePermission
 from django_machine_auth.utils.cache import invalidate_auth_payload
 from django_machine_auth.utils.hashing import hash_api_key
-from django_machine_auth.utils.key_generator import generate_api_key
+from django_machine_auth.utils.key_generator import generate_api_key, key_hint
 
 
 class MachineAPIKeyAdminForm(forms.ModelForm):
@@ -57,11 +57,37 @@ class MachineAPIKeyAdminForm(forms.ModelForm):
 @admin.register(MachineAPIKey)
 class MachineAPIKeyAdmin(admin.ModelAdmin):
     form = MachineAPIKeyAdminForm
-    list_display = ("name", "user", "is_active", "expires_at", "last_used_at", "created_at")
+    list_display = ("name", "key_hint", "user", "parent", "is_active", "expires_at", "last_used_at", "created_at")
     list_filter = ("is_active", "user", "created_at", "expires_at")
-    search_fields = ("name", "user__username", "user__email")
-    readonly_fields = ("hashed_key", "created_at", "updated_at", "last_used_at")
-    fields = ("name", "user", "permissions", "permission_search", "expires_at", "is_active", "hashed_key", "last_used_at", "created_at", "updated_at")
+    search_fields = ("name", "key_hint", "user__username", "user__email")
+    readonly_fields = (
+        "key_hint",
+        "hashed_key",
+        "parent",
+        "created_by",
+        "deactivated_at",
+        "deactivated_by",
+        "created_at",
+        "updated_at",
+        "last_used_at",
+    )
+    fields = (
+        "name",
+        "user",
+        "permissions",
+        "permission_search",
+        "expires_at",
+        "is_active",
+        "key_hint",
+        "parent",
+        "created_by",
+        "deactivated_at",
+        "deactivated_by",
+        "hashed_key",
+        "last_used_at",
+        "created_at",
+        "updated_at",
+    )
 
     def get_form(self, request, obj=None, **kwargs):
         base_form = super().get_form(request, obj, **kwargs)
@@ -78,6 +104,10 @@ class MachineAPIKeyAdmin(admin.ModelAdmin):
         if not change:
             generated_key = generate_api_key()
             obj.hashed_key = hash_api_key(generated_key)
+            obj.key_hint = key_hint(generated_key)
+            obj.created_by = request.user
+        elif "is_active" in form.changed_data and not obj.is_active:
+            obj.deactivated_by = request.user
         obj.permissions = form.cleaned_data.get("permissions", [])
         super().save_model(request, obj, form, change)
         invalidate_auth_payload(obj.hashed_key)

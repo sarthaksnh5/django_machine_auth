@@ -94,17 +94,20 @@ def test_user_can_create_key_for_self_not_for_others():
     user_model = get_user_model()
     u1 = user_model.objects.create_user(username="creator")
     u2 = user_model.objects.create_user(username="other")
+    parent = MachineAPIKey.objects.create(  # pylint: disable=no-member
+        name="issued", user=u1, hashed_key="p" * 64, permissions=["users.view"]
+    )
     client = APIClient()
     client.force_authenticate(user=u1)
 
     own = client.post(
         "/machine-auth/machine-api-keys/",
-        {"name": "My Key", "user": u1.id, "permissions": ["users.view"]},
+        {"name": "My Key", "user": u1.id, "parent": parent.id, "permissions": ["users.view"]},
         format="json",
     )
     other = client.post(
         "/machine-auth/machine-api-keys/",
-        {"name": "Other Key", "user": u2.id, "permissions": ["users.view"]},
+        {"name": "Other Key", "user": u2.id, "parent": parent.id, "permissions": ["users.view"]},
         format="json",
     )
 
@@ -146,12 +149,15 @@ def test_update_permissions_and_deactivate():
     client = APIClient()
     client.force_authenticate(user=user)
 
-    patch_resp = client.patch(
+    widen = client.patch(
         f"/machine-auth/machine-api-keys/{key.id}/",
         {"permissions": ["users.view", "users.create"]},
         format="json",
     )
-    assert patch_resp.status_code == 200
+    assert widen.status_code == 400
+
+    rename = client.patch(f"/machine-auth/machine-api-keys/{key.id}/", {"name": "renamed"}, format="json")
+    assert rename.status_code == 200
 
     deactivate_resp = client.post(f"/machine-auth/machine-api-keys/{key.id}/deactivate/")
     assert deactivate_resp.status_code == 200

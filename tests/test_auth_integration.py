@@ -97,10 +97,14 @@ def test_auth_populates_cache_and_uses_cached_payload():
     assert first.status_code == 200
     assert get_cached_auth_payload(key.hashed_key) is not None
 
-    # Force DB state to inactive without save() to bypass invalidation and prove cache-path execution.
-    MachineAPIKey.objects.filter(pk=key.pk).update(is_active=False)  # pylint: disable=no-member
     second = client.get("/machine-users/", HTTP_AUTHORIZATION="machine_auth mac_cached")
     assert second.status_code == 200
+
+    # Bulk updates invalidate the cache, so revocation takes effect immediately.
+    MachineAPIKey.objects.filter(pk=key.pk).update(is_active=False)  # pylint: disable=no-member
+    assert get_cached_auth_payload(key.hashed_key) is None
+    third = client.get("/machine-users/", HTTP_AUTHORIZATION="machine_auth mac_cached")
+    assert third.status_code == 401
 
 
 @override_settings(ROOT_URLCONF="tests.urls_machine", MACHINE_AUTH={"KEY_PREFIX": "mac_"})

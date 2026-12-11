@@ -4,36 +4,35 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django_machine_auth"
-version = "0.3.2"
+version = "0.4.0"
 description = "Machine-to-machine API key authentication for Django REST Framework"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT"
-authors = [{name = "django_machine_auth contributors"}]
-dependencies = ["Django>=3.2", "djangorestframework>=3.13"]
+authors = [{name = "Sarthak Singh"}]
+dependencies = ["Django>=4.2", "djangorestframework>=3.14"]
 keywords = ["django", "drf", "api-key", "authentication", "machine-to-machine", "permissions"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Web Environment",
   "Framework :: Django",
-  "Framework :: Django :: 3.2",
   "Framework :: Django :: 4.2",
-  "Framework :: Django :: 5.0",
   "Framework :: Django :: 5.1",
+  "Framework :: Django :: 5.2",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Internet :: WWW/HTTP",
   "Topic :: Security",
 ]
 
 [project.urls]
-Homepage = "https://github.com/example/django_machine_auth"
-Documentation = "https://github.com/example/django_machine_auth#readme"
-Repository = "https://github.com/example/django_machine_auth"
-Issues = "https://github.com/example/django_machine_auth/issues"
+Homepage = "https://github.com/sarthaksnh5/django_machine_auth"
+Documentation = "https://github.com/sarthaksnh5/django_machine_auth/blob/main/setup.md"
+Repository = "https://github.com/sarthaksnh5/django_machine_auth"
+Issues = "https://github.com/sarthaksnh5/django_machine_auth/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=7.0", "pytest-django>=4.5"]

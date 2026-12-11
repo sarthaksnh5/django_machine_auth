@@ -4,6 +4,40 @@ All notable changes to this project will be documented in this file.
 
 The format follows Keep a Changelog and this project follows Semantic Versioning.
 
+## [0.4.0] - 2026-12-11
+
+Security release. Several defaults change; read UPGRADING.md before upgrading.
+
+### Security
+- Keys stop authenticating when their owner's `is_active` is `False` (cached and uncached paths).
+- Custom `@action`s not declared in `api_key_perm.py` are denied by default (`UNDECLARED_ACTIONS: "deny"`). The old behaviour let any valid key, including one scoped to another module, call them. `"allow"` restores access only for keys holding a permission in the same module.
+- Non-superusers can no longer grant themselves arbitrary permissions. Keys are granted by delegation from a parent key (see Added). Owners can no longer widen a key, extend its expiry, or reactivate a key someone else deactivated.
+- `MachineAPIKey.objects.filter(...).update()` and `.delete()` now clear the auth cache, so bulk revocation takes effect immediately.
+- Management, permission-catalog and request-log endpoints reject requests authenticated with a machine API key.
+- Request logging no longer crashes multipart requests (`RawPostDataException`), reads bodies only for JSON up to `LOG_BODY_MAX_BYTES`, skips streaming responses, and never lets a logging error break a response.
+- `Authorization`, `Cookie` and similar headers are redacted in every logging mode, including `raw`. Redaction now walks lists and matches name fragments (`access_token`, `client_secret`, `otp`).
+
+### Added
+- Delegated granting: `MachineAPIKey.parent`. Child keys are capped at the parent's permissions and expiry; deactivating or narrowing a parent cascades to all descendants.
+- Policy class (`MACHINE_AUTH["POLICY_CLASS"]`, or `policy_class` on a viewset) with hooks `can_manage_user`, `filter_keys`, `filter_logs`, `can_use_parent`, `get_grant_ceiling`, `get_update_ceiling`, `can_extend_expiry`, `can_reactivate`. Enforced in the viewset, so serializer subclasses cannot bypass it.
+- Audit fields: `key_hint`, `created_by`, `deactivated_at`, `deactivated_by` (migration `0002`).
+- `custom` permissions on `@api_key_module` (for example `custom = {"partner_operations": "All partner writes"}`), with labels synced to the catalog.
+- Signals: `auth_failed`, `key_created`, `key_deactivated`. Failed authentications are also logged to the `django_machine_auth` logger with a key hint, never the full key.
+- `machine_auth_sync` warns about keys that still hold deleted permissions; `--prune-keys` removes them. Sync now runs in one transaction.
+- `MachineAPIKey.objects.filter(...).deactivate(by=user)` for bulk revocation with cascade.
+- Settings: `UNDECLARED_ACTIONS`, `LAST_USED_UPDATE_INTERVAL`, `LOG_BODY_MAX_BYTES`, `POLICY_CLASS`.
+
+### Changed
+- `CACHE_TIMEOUT` defaults to `0` (auth cache off). Auth without the cache is one indexed query joined to the user.
+- `last_used_at` is written at most once per key per `LAST_USED_UPDATE_INTERVAL` seconds (default 60) instead of on every request.
+- Registering one module name twice with different definitions raises `MachineAuthConfigurationError`.
+- The `deactivate` action accepts extra URL kwargs (for example `version` from URL-path versioning).
+- `user` is optional on key create and defaults to the caller.
+- Requires Python 3.10+, Django 4.2+, DRF 3.14+. Tested on Django 4.2 and 5.2.
+
+### Removed
+- `default_app_config` (deprecated since Django 3.2).
+
 ## [0.3.2] - 2026-05-27
 
 ### Added

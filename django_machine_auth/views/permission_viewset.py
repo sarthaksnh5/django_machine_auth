@@ -3,9 +3,10 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from django_machine_auth.models import MachinePermission
 from django_machine_auth.serializers import MachinePermissionSerializer
+from django_machine_auth.views.mixins import RejectMachineKeyMixin
 
 
-class MachinePermissionViewSet(ReadOnlyModelViewSet):
+class MachinePermissionViewSet(RejectMachineKeyMixin, ReadOnlyModelViewSet):
     """
     Read-only catalog of assignable permissions (DB-backed).
 

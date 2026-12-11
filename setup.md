@@ -40,9 +40,9 @@ Typical flow:
 
 ## 2) Requirements
 
-- Python `>= 3.9`
-- Django `>= 3.2`
-- Django REST Framework `>= 3.13`
+- Python `>= 3.10`
+- Django `>= 4.2`
+- Django REST Framework `>= 3.14`
 
 ```bash
 pip install django-machine-auth
@@ -68,9 +68,13 @@ MACHINE_AUTH = {
     "KEY_PREFIX": "mac_",                 # default: mac_
     "ENABLE_REQUEST_LOGGING": False,
     "LOGGING_MODE": "redacted",           # raw | redacted | metadata_only
-    "CACHE_TIMEOUT": 3600,
-    "STRICT_ACTION_VALIDATION": False,    # True = all @actions must be in api_key_perm.py
+    "CACHE_TIMEOUT": 0,                   # seconds; 0 = no auth cache (one indexed query per request)
+    "STRICT_ACTION_VALIDATION": False,    # True = startup error for @actions missing from api_key_perm.py
     "WARN_ON_UNDECLARED_ACTIONS": False,  # True = startup warnings when strict is False
+    "UNDECLARED_ACTIONS": "deny",         # deny | allow: runtime handling of undeclared @actions
+    "LAST_USED_UPDATE_INTERVAL": 60,      # seconds between last_used_at writes per key
+    "LOG_BODY_MAX_BYTES": 65536,          # larger bodies are not stored in request logs
+    "POLICY_CLASS": "django_machine_auth.policy.DefaultMachineAuthPolicy",
 }
 ```
 
@@ -164,7 +168,22 @@ Rules:
 
 - The app must be in `INSTALLED_APPS`.
 - If `api_key_perm.py` is missing, discovery skips that app (no error).
-- Every custom action on your `MachineAuthViewSet` must appear under `actions` with the HTTP methods you use.
+- Every custom action on your `MachineAuthViewSet` must appear under `actions` with the HTTP methods you use. Undeclared actions return 403 by default.
+
+### Custom permissions (not tied to one action)
+
+Use `custom` for a permission your own code checks, such as one switch that covers many write actions:
+
+```python
+@api_key_module("department_complaint", label="Department Complaint")
+class DepartmentComplaintModule:
+    crud = ["view"]
+    custom = {"partner_operations": "All partner write operations"}
+```
+
+This adds `department_complaint.partner_operations` to the catalog with that label. `MachineAuthPermission` does not map actions to custom permissions; check them in your own permission class (`"department_complaint.partner_operations" in request.machine_api_key.permissions`).
+
+Module names must be unique across apps. Registering the same name twice with different definitions raises `MachineAuthConfigurationError`.
 
 ### Sync permissions to the database
 
@@ -246,15 +265,15 @@ To assign `complaint.export.get` on keys and enforce it, list `export` in `api_k
 actions = {"export": ["get"]}
 ```
 
-If `export` is **not** in `actions` and both `STRICT_ACTION_VALIDATION` and `WARN_ON_UNDECLARED_ACTIONS` are `False` (defaults), the endpoint works with a **valid API key only** and startup **does not scan or warn** about the missing action.
+If `export` is **not** in `actions`, requests to it return **403** (default `UNDECLARED_ACTIONS: "deny"`). With `UNDECLARED_ACTIONS: "allow"` the endpoint accepts any key that holds at least one permission of the same module. Startup does not scan for missing actions unless `STRICT_ACTION_VALIDATION` or `WARN_ON_UNDECLARED_ACTIONS` is on.
 
 ### Startup validation settings
 
 | `STRICT_ACTION_VALIDATION` | `WARN_ON_UNDECLARED_ACTIONS` | Custom `@action` startup | Runtime (undeclared `@action`) |
 |--------------------------|------------------------------|--------------------------|--------------------------------|
 | `True` | (ignored) | Full check → **error** | Permission required |
-| `False` | `True` | Full check → **warning** (once) | Valid API key only |
-| `False` | `False` (default) | **Skipped (fast path)** | Valid API key only |
+| `False` | `True` | Full check → **warning** (once) | Per `UNDECLARED_ACTIONS` (default deny) |
+| `False` | `False` (default) | **Skipped (fast path)** | Per `UNDECLARED_ACTIONS` (default deny) |
 
 Always still checked: `module` on viewset and module registered in `api_key_perm.py`. CRUD permissions always enforced at runtime.
 
@@ -417,14 +436,40 @@ Manage API keys via REST (create, list, inspect permissions, update, deactivate)
 | PATCH | `/machine-auth/machine-api-keys/{id}/` | Update name, permissions, expiry, is_active |
 | POST | `/machine-auth/machine-api-keys/{id}/deactivate/` | Revoke (`is_active=False`) |
 
-Authentication: your DRF auth (JWT/session). User must be authenticated.
+Authentication: your DRF auth (JWT/session). User must be authenticated. Requests authenticated with a machine API key are rejected (403) on all management, catalog and log endpoints.
 
-### Access rules
+### Access rules: delegated granting
 
-| Role | List | Create | Update / deactivate |
-|------|------|--------|---------------------|
-| **Superuser** | All keys (`?user=<id>` optional) | For self or **any** user | Any key |
-| **Authenticated user** | Own keys only | **Self only** (`user` forced to request.user) | Own keys only |
+Keys are granted down a hierarchy, so admins do not have to issue every key:
+
+1. A superuser issues a **root key** to a user, with any catalog permissions.
+2. That user creates more keys by naming one of their own active keys as `parent`. A child key gets **at most** the parent's permissions, and its expiry is capped at the parent's.
+3. Changes travel down the tree: deactivating a parent deactivates every key delegated from it; removing a permission from a parent removes it from its children; shortening a parent's expiry shortens theirs.
+
+| Role | List / view | Create | Update |
+|------|-------------|--------|--------|
+| **Superuser** | All keys (`?user=<id>` optional) | For any user, any permission, `parent` optional | Anything; may reactivate any key |
+| **Authenticated user** | Keys they own, keys they created, and keys delegated from their keys | For **themselves**, with a `parent` they own, within the parent's permissions | May narrow permissions and shorten expiry; may reactivate only keys they deactivated themselves |
+
+By default users create keys only for themselves, because a key acts as its owner: creating a key for someone else means acting as them. Projects with real hierarchies (team leads, department admins) customise this with a policy class.
+
+### Custom rules: the policy class
+
+```python
+from django_machine_auth.policy import DefaultMachineAuthPolicy
+
+
+class DepartmentPolicy(DefaultMachineAuthPolicy):
+    def can_manage_user(self, request, target_user):
+        return super().can_manage_user(request, target_user) or is_department_admin_of(request.user, target_user)
+
+    def get_grant_ceiling(self, request, target_user, parent):
+        if parent is None and is_department_admin(request.user):
+            return set(MachinePermission.objects.filter(module="department_complaint").values_list("permission", flat=True))
+        return super().get_grant_ceiling(request, target_user, parent)
+```
+
+Enable it for every management viewset with `MACHINE_AUTH["POLICY_CLASS"] = "myapp.policy.DepartmentPolicy"`, or for one subclass with `policy_class = DepartmentPolicy`. Hooks: `can_manage_user`, `filter_keys`, `filter_logs`, `can_use_parent`, `get_grant_ceiling`, `get_update_ceiling`, `can_extend_expiry`, `can_reactivate`. The viewset enforces the policy in `perform_create` / `perform_update`, so serializer subclasses cannot bypass it.
 
 ### Create API key
 
@@ -438,10 +483,13 @@ Content-Type: application/json
 {
   "name": "Gov Portal Integration",
   "user": 5,
+  "parent": 12,
   "permissions": ["complaint.view", "complaint.export.get"],
   "expires_at": "2026-12-31T23:59:59Z"
 }
 ```
+
+`user` defaults to the caller. `parent` is required for non-superusers under the default policy.
 
 Response (store `raw_api_key` immediately — it is not shown again):
 
@@ -451,13 +499,17 @@ Response (store `raw_api_key` immediately — it is not shown again):
   "name": "Gov Portal Integration",
   "user": 5,
   "permissions": ["complaint.view", "complaint.export.get"],
+  "parent": 12,
+  "key_hint": "mac_AbC1",
   "raw_api_key": "mac_xxxxxxxx",
   "is_active": true,
   "created_at": "..."
 }
 ```
 
-Non-superuser creating for another user → `400` on `user` field.
+Errors (all `400`): creating for a user you cannot manage (`user`), no `parent` or a parent you do not own or that is inactive (`parent`), permissions the parent does not hold (`permissions`).
+
+`key_hint` is the non-secret start of the key (prefix plus 4 characters). Show it in UIs to tell keys apart.
 
 ### List API keys
 
@@ -494,7 +546,7 @@ Content-Type: application/json
 POST /machine-auth/machine-api-keys/1/deactivate/
 ```
 
-Or `PATCH` with `"is_active": false`.
+Or `PATCH` with `"is_active": false`. The key's `deactivated_at` / `deactivated_by` are recorded, and every key delegated from it is deactivated too. Bulk changes in code should use `MachineAPIKey.objects.filter(...).deactivate(by=user)` so the cascade runs; plain `.update(is_active=False)` clears the auth cache but does not cascade.
 
 ### Alternative: Django admin
 
@@ -637,12 +689,30 @@ MACHINE_AUTH = {
 }
 ```
 
-Logs are written only when `request.machine_api_key` is set (successful machine auth on protected APIs).
+Logs are written only when `request.machine_api_key` is set (successful machine auth on protected APIs). Failed authentications are not stored; they are logged to the `django_machine_auth` logger and sent as the `auth_failed` signal (see below).
+
+What is stored:
+
+- `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key` and `X-CSRFToken` headers are redacted in every mode, including `raw`.
+- Bodies are stored only for JSON requests/responses up to `LOG_BODY_MAX_BYTES`. Multipart uploads, file downloads and streaming responses are recorded as `{"_omitted": "<reason>"}`.
+- In `redacted` mode, any body key whose name contains `password`, `secret`, `token`, `api_key`, `otp` (and similar) is redacted, in nested objects and lists.
+- A failure while writing a log row is logged and never breaks the response.
+
+### Signals (metrics and alerting)
+
+```python
+from django_machine_auth.signals import auth_failed, key_created, key_deactivated
+```
+
+- `auth_failed(request, reason, key_hint)`: reasons are `malformed_header`, `invalid_prefix`, `unknown_key`, `inactive_key`, `expired_key`, `missing_user`, `inactive_user`.
+- `key_created(api_key, created_by)`
+- `key_deactivated(api_key, deactivated_by)`, also sent for each key deactivated by cascade.
 
 ### Commands
 
 ```bash
-python manage.py machine_auth_sync
+python manage.py machine_auth_sync                # catalog ← code; warns about keys holding deleted permissions
+python manage.py machine_auth_sync --prune-keys   # also removes deleted permissions from keys
 python manage.py machine_auth_permissions
 ```
 
@@ -662,7 +732,11 @@ Add to `actions` in `api_key_perm.py`.
 
 **403 on valid key**
 
-Permission string mismatch — use exact value from `GET /machine-auth/machine-api-keys/{id}/`.
+Permission string mismatch — use exact value from `GET /machine-auth/machine-api-keys/{id}/`. A 403 saying the action "is not declared" means a custom `@action` is missing from `api_key_perm.py`.
+
+**401 "Machine API key owner is inactive"**
+
+The user who owns the key has `is_active = False`. Keys stop working when their owner is deactivated.
 
 **Management API works but logging empty**
 

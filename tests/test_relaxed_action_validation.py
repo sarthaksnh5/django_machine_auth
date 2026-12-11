@@ -88,7 +88,7 @@ def test_validate_custom_actions_warns_when_relaxed(caplog):
 
 @override_settings(
     ROOT_URLCONF="tests.urls_machine_relaxed",
-    MACHINE_AUTH={"KEY_PREFIX": "mac_", "STRICT_ACTION_VALIDATION": False},
+    MACHINE_AUTH={"KEY_PREFIX": "mac_", "STRICT_ACTION_VALIDATION": False, "UNDECLARED_ACTIONS": "allow"},
 )
 def test_undeclared_custom_action_allowed_without_permission_when_relaxed():
     _seed_registry()

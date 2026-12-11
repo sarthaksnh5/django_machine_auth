@@ -4,13 +4,14 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from django_machine_auth.models import APIKeyRequestLog, MachineAPIKey
 from django_machine_auth.permissions.log_permissions import CanViewMachineAPIKeyLogs
+from django_machine_auth.views.mixins import PolicyMixin, RejectMachineKeyMixin
 from django_machine_auth.serializers import (
     MachineAPIKeyRequestLogDetailSerializer,
     MachineAPIKeyRequestLogListSerializer,
 )
 
 
-class MachineAPIKeyRequestLogViewSet(ReadOnlyModelViewSet):
+class MachineAPIKeyRequestLogViewSet(RejectMachineKeyMixin, PolicyMixin, ReadOnlyModelViewSet):
     """
     Read-only access to machine-auth request logs.
 
@@ -34,7 +35,7 @@ class MachineAPIKeyRequestLogViewSet(ReadOnlyModelViewSet):
                 queryset = queryset.filter(api_key_id=api_key_id)
             return queryset
 
-        queryset = queryset.filter(api_key__user=self.request.user)
+        queryset = self.get_policy().filter_logs(self.request, queryset)
         api_key_id = self.request.query_params.get("api_key")
         if api_key_id:
             if not MachineAPIKey.objects.filter(pk=api_key_id, user=self.request.user).exists():  # pylint: disable=no-member

@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from django_machine_auth.models import MachineAPIKey, MachinePermission
 from django_machine_auth.utils.hashing import hash_api_key
-from django_machine_auth.utils.key_generator import generate_api_key
+from django_machine_auth.utils.key_generator import generate_api_key, key_hint
 
 
 def _validate_permissions_against_db(permissions):
@@ -16,8 +16,15 @@ def _validate_permissions_against_db(permissions):
 
 
 class MachineAPIKeyCreateSerializer(serializers.ModelSerializer):
+    """Validates shape only. Who may grant what is enforced by the viewset's policy."""
+
     raw_api_key = serializers.CharField(read_only=True)
     permissions = serializers.ListField(child=serializers.CharField(), allow_empty=False)
+    parent = serializers.PrimaryKeyRelatedField(
+        queryset=MachineAPIKey.objects.all(),  # pylint: disable=no-member
+        required=False,
+        allow_null=True,
+    )
 
     class Meta:
         model = MachineAPIKey
@@ -25,37 +32,37 @@ class MachineAPIKeyCreateSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "user",
+            "parent",
             "expires_at",
             "permissions",
             "is_active",
+            "key_hint",
             "created_at",
             "raw_api_key",
         ]
-        read_only_fields = ["id", "is_active", "created_at", "raw_api_key"]
+        read_only_fields = ["id", "is_active", "key_hint", "created_at", "raw_api_key"]
+        extra_kwargs = {"user": {"required": False}}
 
     def validate_permissions(self, value):
         return _validate_permissions_against_db(value)
 
     def validate(self, attrs):
         request = self.context.get("request")
-        if request and request.user.is_authenticated and not request.user.is_superuser:
-            requested_user = attrs.get("user")
-            if requested_user and requested_user != request.user:
-                raise serializers.ValidationError(
-                    {"user": "You can only create API keys for yourself."}
-                )
+        if attrs.get("user") is None and request is not None and request.user.is_authenticated:
             attrs["user"] = request.user
         return attrs
 
     def create(self, validated_data):
         raw_key = generate_api_key()
-        permissions = validated_data.pop("permissions")
         obj = MachineAPIKey.objects.create(  # pylint: disable=no-member
             name=validated_data["name"],
             user=validated_data["user"],
+            parent=validated_data.get("parent"),
+            created_by=validated_data.get("created_by"),
             expires_at=validated_data.get("expires_at"),
             hashed_key=hash_api_key(raw_key),
-            permissions=permissions,
+            key_hint=key_hint(raw_key),
+            permissions=list(validated_data["permissions"]),
             is_active=True,
         )
         obj.raw_api_key = raw_key
@@ -71,10 +78,15 @@ class MachineAPIKeyListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "user",
+            "key_hint",
+            "parent",
+            "created_by",
             "permissions",
             "expires_at",
             "is_active",
             "is_expired",
+            "deactivated_at",
+            "deactivated_by",
             "last_used_at",
             "created_at",
             "updated_at",

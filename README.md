@@ -4,7 +4,7 @@
 
 API key authentication for Django REST Framework with module-scoped permissions (similar to how platforms like GitHub, Stripe, or OpenAI expose scoped API keys).
 
-**Current version:** 0.3.2 — silent fast startup for undeclared custom actions (defaults).
+**Current version:** 0.4.0 — security release with delegated key granting. Upgrading from 0.3.x? Read [UPGRADING.md](UPGRADING.md#upgrading-to-040) first: several defaults changed.
 
 ## Documentation map
 
@@ -65,9 +65,10 @@ MACHINE_AUTH = {
     "KEY_PREFIX": "mac_",
     "ENABLE_REQUEST_LOGGING": False,
     "LOGGING_MODE": "redacted",
-    "CACHE_TIMEOUT": 3600,
-    "STRICT_ACTION_VALIDATION": False,  # True = require all @actions in api_key_perm.py
+    "CACHE_TIMEOUT": 0,  # seconds; 0 = no auth cache
+    "STRICT_ACTION_VALIDATION": False,  # True = startup error for @actions missing from api_key_perm.py
     "WARN_ON_UNDECLARED_ACTIONS": False,  # True = log startup warnings when strict is False
+    "UNDECLARED_ACTIONS": "deny",  # deny | allow: runtime handling of undeclared @actions
 }
 
 REST_FRAMEWORK = {
@@ -157,7 +158,7 @@ Authorization: machine_auth mac_xxxxx
 3. Declare custom `@action` names in `api_key_perm.py` under `actions` (required when `STRICT_ACTION_VALIDATION` is `True`; optional otherwise).
 4. If mixing with another base viewset (e.g. JWT), put `MachineAuthViewSet` **first** in inheritance, or set `authentication_classes` / `permission_classes` explicitly on the combined class.
 
-**Custom actions not in `api_key_perm.py`:** With defaults (`STRICT_ACTION_VALIDATION: False`, `WARN_ON_UNDECLARED_ACTIONS: False`), undeclared `@action`s require only a valid API key, with **no startup scan or warnings**. Set `STRICT_ACTION_VALIDATION: True` for full enforcement, or `WARN_ON_UNDECLARED_ACTIONS: True` to log missing actions without failing startup.
+**Custom actions not in `api_key_perm.py`:** denied with 403 by default (`UNDECLARED_ACTIONS: "deny"`). `"allow"` lets them through for keys that hold at least one permission of the same module. Set `STRICT_ACTION_VALIDATION: True` to fail startup on missing actions, or `WARN_ON_UNDECLARED_ACTIONS: True` to log them.
 
 **Permission mapping:**
 
@@ -217,12 +218,14 @@ Details: [setup.md — Part III](setup.md#part-iii--permission-catalog-api-machi
 | PATCH | `/machine-auth/machine-api-keys/{id}/` |
 | POST | `/machine-auth/machine-api-keys/{id}/deactivate/` |
 
-**Access:**
+**Access (delegated granting):**
 
-- Superuser: all keys; create for any user; list filter `?user=<id>`.
-- Authenticated user: own keys only; create only for self.
+- Superuser: all keys; issues root keys to any user with any permission.
+- Other users: create keys for themselves by delegating from a key they hold (`"parent": <id>`). A child key never has more permissions or a later expiry than its parent, and deactivating or narrowing a parent narrows its children.
+- Rules live in a policy class (`MACHINE_AUTH["POLICY_CLASS"]`) that projects can override, for example to let department admins issue keys to their staff.
+- Machine API keys can never call these endpoints.
 
-`raw_api_key` is returned **once** on create. List/retrieve never expose `hashed_key`.
+`raw_api_key` is returned **once** on create; `key_hint` (prefix plus 4 characters) identifies the key afterwards. List/retrieve never expose `hashed_key`.
 
 Details: [setup.md — Part IV](setup.md#part-iv--api-key-management).
 
@@ -287,12 +290,14 @@ python manage.py machine_auth_permissions   # print permission docs
 ## Troubleshooting
 
 - **403 on protected API:** key missing exact permission string (e.g. `complaint.export.get`).
-- **401:** invalid/expired/inactive key or wrong `KEY_PREFIX`.
+- **401:** invalid/expired/inactive key, inactive key owner, or wrong `KEY_PREFIX`.
+- **403 "not declared":** add the custom `@action` to `api_key_perm.py`.
+- **400 on key create:** non-superusers must pass a `parent` key they own, and request only permissions that key holds.
 - **Module not registered:** `view.module` must match `api_key_perm.py`; run sync.
 - **Throttle error:** set `machine_api_key` in `DEFAULT_THROTTLE_RATES`.
 - **Logging empty:** middleware enabled + valid machine auth on request.
 - **Log API 403 on `?api_key=`:** key belongs to another user.
-- **Startup error for undeclared `@action`:** set `STRICT_ACTION_VALIDATION: False` (default), or add the action to `api_key_perm.py`.
+- **Startup error for undeclared `@action`:** add the action to `api_key_perm.py`, or set `STRICT_ACTION_VALIDATION: False` (default).
 - **Startup warnings for undeclared `@action`:** set `WARN_ON_UNDECLARED_ACTIONS: False` (default).
 
 ---
@@ -302,3 +307,4 @@ python manage.py machine_auth_permissions   # print permission docs
 - [CHANGELOG.md](CHANGELOG.md)
 - [UPGRADING.md](UPGRADING.md)
 - [docs/OPERATIONS.md](docs/OPERATIONS.md)
+- [SECURITY.md](SECURITY.md)

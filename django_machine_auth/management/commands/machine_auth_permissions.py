@@ -26,3 +26,9 @@ class Command(BaseCommand):
                     action_perms.append(f"{module_name}.{action_name}.{method}")
             for permission in sorted(action_perms):
                 self.stdout.write(permission)
+            custom = module.get("custom", [])
+            if custom:
+                self.stdout.write("")
+                self.stdout.write("Custom Permissions")
+                for name in custom:
+                    self.stdout.write(f"{module_name}.{name}")

@@ -52,17 +52,20 @@ def test_authenticated_user_can_create_key_for_self_only():
     user_model = get_user_model()
     normal_user = user_model.objects.create_user(username="u1")
     other = user_model.objects.create_user(username="owner2")
+    parent = MachineAPIKey.objects.create(  # pylint: disable=no-member
+        name="issued", user=normal_user, hashed_key="p" * 64, permissions=["users.view"]
+    )
     client = APIClient()
     client.force_authenticate(user=normal_user)
 
     own = client.post(
         "/machine-api-keys/",
-        {"name": "My Portal", "user": normal_user.id, "permissions": ["users.view"]},
+        {"name": "My Portal", "user": normal_user.id, "parent": parent.id, "permissions": ["users.view"]},
         format="json",
     )
     other_user = client.post(
         "/machine-api-keys/",
-        {"name": "Contractor Portal", "user": other.id, "permissions": ["users.view"]},
+        {"name": "Contractor Portal", "user": other.id, "parent": parent.id, "permissions": ["users.view"]},
         format="json",
     )
 

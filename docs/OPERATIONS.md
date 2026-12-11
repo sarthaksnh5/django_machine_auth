@@ -20,7 +20,9 @@ Management API access: superusers manage all keys; regular users manage only key
 4. Review request logs for abuse indicators (Django admin or `GET /machine-auth/request-logs/` with superuser JWT).
 5. Rotate related credentials/tokens if downstream systems may be exposed.
 
-Cache note: key updates invalidate cache entries via model/admin hooks.
+Cache note: the auth cache is off by default (`CACHE_TIMEOUT: 0`). When it is on, `save()`, `delete()`, and bulk `QuerySet.update()` / `.delete()` all invalidate it, so a deactivation takes effect on the next request.
+
+Revoking a compromised key also revokes every key delegated from it (`parent`). Use `MachineAPIKey.objects.filter(user=...).deactivate(by=request.user)` to revoke all keys of an account with cascade.
 
 ## Logging Mode Guidance
 
@@ -37,6 +39,21 @@ Track and alert on:
 - throttle rejections
 - sudden request volume spikes per key
 - stale keys not used for long periods (`last_used_at`).
+
+## Wiring Metrics
+
+The library sends Django signals you can connect to your metrics client:
+
+```python
+from django.dispatch import receiver
+from django_machine_auth.signals import auth_failed, key_created, key_deactivated
+
+@receiver(auth_failed)
+def count_auth_failure(sender, request, reason, key_hint, **kwargs):
+    metrics.increment("machine_auth.auth.failure.count", tags={"reason": reason})
+```
+
+Permission denials and throttle rejections appear as 403 and 429 rows in the request log when logging is on.
 
 ## Suggested Metrics
 

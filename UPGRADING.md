@@ -25,9 +25,11 @@ Review these settings after each upgrade:
 - `MACHINE_AUTH.KEY_PREFIX`
 - `MACHINE_AUTH.ENABLE_REQUEST_LOGGING`
 - `MACHINE_AUTH.LOGGING_MODE`
-- `MACHINE_AUTH.CACHE_TIMEOUT`
+- `MACHINE_AUTH.CACHE_TIMEOUT` (default `0` since 0.4.0)
 - `MACHINE_AUTH.STRICT_ACTION_VALIDATION` (default `False` since 0.3.1)
 - `MACHINE_AUTH.WARN_ON_UNDECLARED_ACTIONS` (default `False` since 0.3.2)
+- `MACHINE_AUTH.UNDECLARED_ACTIONS` (default `"deny"` since 0.4.0)
+- `MACHINE_AUTH.POLICY_CLASS` (since 0.4.0)
 
 If new settings are introduced, defaults are chosen to preserve prior behavior unless release notes specify otherwise.
 
@@ -35,6 +37,53 @@ If new settings are introduced, defaults are chosen to preserve prior behavior u
 
 - Deprecated behavior is announced in changelog and documentation before removal.
 - Removals occur only in a major release unless critical security reasons require earlier action.
+
+## Upgrading to 0.4.0
+
+0.4.0 is a security release. Upgrade, but check each item below: five defaults changed.
+
+### Before you upgrade
+
+1. Pin the version you run today (`django-machine-auth==0.3.2`) so a deploy cannot pull 0.4.0 by accident.
+2. If request logging is on, list the custom actions machine keys call:
+   ```python
+   APIKeyRequestLog.objects.values("method", "url").distinct()
+   ```
+   Every custom `@action` in that list must be declared in `api_key_perm.py`, or it returns 403 after the upgrade.
+
+### What changed and what to do
+
+| Change | Who is affected | What to do |
+| --- | --- | --- |
+| Undeclared custom `@action`s return 403 | Viewsets whose actions are not all in `api_key_perm.py`, including actions inherited from base classes | Declare them and run `machine_auth_sync`, or set `UNDECLARED_ACTIONS: "allow"` |
+| Non-superusers must delegate from a `parent` key when creating keys | Self-service key creation through `/machine-auth/machine-api-keys/` | Issue each user a root key as superuser, or write a policy class (for example, department admins grant within their module) |
+| Non-superusers cannot widen permissions, extend expiry, or reactivate keys others deactivated | Portals that let owners edit their own keys | Same as above: grant through the policy class if your roles need it |
+| Machine keys are rejected on management, catalog and log endpoints | Only projects that put `MachineAPIKeyAuthentication` in `DEFAULT_AUTHENTICATION_CLASSES` and called those endpoints with keys | Use JWT or session auth for management |
+| Keys of inactive users return 401 | Integrations owned by deactivated accounts | Reassign the key to an active service user |
+| `CACHE_TIMEOUT` defaults to 0 | Projects that relied on the default 3600 | Set it explicitly if you want the cache; invalidation now covers bulk updates |
+
+Subclasses of `MachineAPIKeyManagementViewSet` that override `get_queryset` keep their queryset; the policy's `filter_keys` is then not used. Create and update rules are always enforced in `perform_create` / `perform_update`, including when you replace the serializers.
+
+### Steps
+
+```bash
+pip install -U "django-machine-auth==0.4.0"
+python manage.py migrate django_machine_auth   # adds parent, created_by, key_hint, deactivated_* fields
+python manage.py machine_auth_sync --dry-run   # also lists keys holding deleted permissions
+python manage.py machine_auth_sync
+```
+
+Keys created before 0.4.0 have an empty `key_hint` and no `parent`; they behave as root keys.
+
+### Restoring 0.3.x behaviour (not recommended)
+
+```python
+MACHINE_AUTH = {
+    "UNDECLARED_ACTIONS": "allow",
+    "CACHE_TIMEOUT": 3600,
+    "POLICY_CLASS": "myproject.policy.LegacyPolicy",  # returns None from get_grant_ceiling and get_update_ceiling
+}
+```
 
 ## Upgrading to 0.2.0
 
